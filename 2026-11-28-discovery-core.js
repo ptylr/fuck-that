@@ -12,17 +12,27 @@ const FTGCore = (() => {
   const validPoint = p => p && Number.isFinite(p.lat) && Number.isFinite(p.lon) && Math.abs(p.lat) <= 90 && Math.abs(p.lon) <= 180;
   const courseURL = c => c.singleCourse ? `/clubs/${c.clubId}/` : `/clubs/${c.clubId}/courses/${c.id}/`;
   const clubURL = c => `/clubs/${c.id}/`;
-  function preferences(storage, ids) {
+  function preferences(storage, ids, retired={}) {
     const known = new Set(ids);
-    let state = { favourites: [], area: null }, persistent = true, unsaved = false;
+    let state = { favourites: [], area: null, pendingSelections: [] }, persistent = true, unsaved = false;
     const sync = () => {
       // Preserve visit-local choices after a quota/write failure even if reads work.
       if (unsaved) return false;
       try {
         const raw = JSON.parse(storage.getItem(key) || 'null');
-        const next = { favourites: [], area: null };
+        const next = { favourites: [], area: null, pendingSelections: [] };
         if (raw && typeof raw === 'object') {
-          next.favourites = [...new Set(Array.isArray(raw.favourites) ? raw.favourites.filter(id => known.has(id)) : [])];
+          const previous=[...(Array.isArray(raw.favourites)?raw.favourites:[]),...(Array.isArray(raw.pendingSelections)?raw.pendingSelections:[])];
+          for(const id of previous){
+            if(known.has(id))next.favourites.push(id);
+            else {
+              const choices=retired[id]?.candidateCourseIds?.filter(cid=>known.has(cid))||[];
+              if(choices.length===1)next.favourites.push(choices[0]);
+              else if(choices.length>1)next.pendingSelections.push(id);
+            }
+          }
+          next.favourites=[...new Set(next.favourites)];
+          next.pendingSelections=[...new Set(next.pendingSelections)].filter(id=>!retired[id].candidateCourseIds.some(cid=>next.favourites.includes(cid)));
           if (validPoint(raw.area) && typeof raw.area.label === 'string') next.area = { lat: raw.area.lat, lon: raw.area.lon, label: raw.area.label.slice(0, 80) };
         }
         state = next;
@@ -44,8 +54,10 @@ const FTGCore = (() => {
         if (!known.has(id)) return false;
         sync();
         state.favourites = state.favourites.includes(id) ? state.favourites.filter(x => x !== id) : [...state.favourites, id];
+        state.pendingSelections=state.pendingSelections.filter(old=>!retired[old]?.candidateCourseIds.includes(id));
         return write();
       },
+      dismissSelection(id) { sync(); state.pendingSelections=state.pendingSelections.filter(x=>x!==id);return write(); },
       remember(area) {
         if (!validPoint(area)) return false;
         sync();
@@ -54,7 +66,7 @@ const FTGCore = (() => {
         return write();
       },
       forgetArea() { sync(); state.area = null; return write(); },
-      reset() { state = { favourites: [], area: null }; return write(); },
+      reset() { state = { favourites: [], area: null, pendingSelections: [] }; return write(); },
     };
   }
   // Recognise locally before requesting a postcode or postcode-area lookup.

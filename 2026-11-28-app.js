@@ -9,7 +9,7 @@ const FTGApp = (() => {
   const pageSize = 6;
   const verdicts = FTGVerdicts.createPageAllocator();
   const verdict = (course, weather, score) => verdicts.label(score.value, `${course.id}|${weather.date}`);
-  let clubs = [], courses = [], prefs, origin = null, view = 'nearby', visible = pageSize, query = '', area = '';
+  let retiredCourses={}, clubs = [], courses = [], prefs, origin = null, view = 'nearby', visible = pageSize, query = '', area = '';
   let forecasts = new Map(), errors = new Map(), pending = new Map(), queue = [], active = 0, locationRequest = 0, locationPending = false, locationTimer, postcodeTimer;
   const postcodeCache = new Map();
   const clubId = document.body.dataset.club, courseId = document.body.dataset.course;
@@ -21,11 +21,18 @@ const FTGApp = (() => {
   }
   function saved(id) { return prefs.state.favourites.includes(id); }
   function saveButton(c) { return `<button class="button ${saved(c.id) ? 'saved' : ''}" data-save="${c.id}" aria-pressed="${saved(c.id)}" aria-label="${saved(c.id) ? 'Remove' : 'Save'} ${esc(c.full)}${saved(c.id) ? ' from favourites' : ' to favourites'}">${saved(c.id) ? '★ Saved' : '☆ Save'}</button>`; }
+  const cField=c=>Number.isFinite(c.fieldFactor)?c.fieldFactor.toFixed(1):'–';
+  function renderSelections(){
+    const node=$('layout-updates');if(!node)return;
+    const pending=prefs.state.pendingSelections||[];
+    node.hidden=!pending.length;
+    node.innerHTML=pending.length?'<h2>Your saved layouts need a choice</h2><p>We now score named courses separately. Choose your layout below and save it; your old club selection has not been assigned to a course.</p>'+pending.map(id=>`<div class="layout-choice">${(retiredCourses[id]?.candidateCourseIds||[]).map(cid=>{const c=courses.find(x=>x.id===cid);return c?`<a href="${FTGCore.courseURL(c)}">${esc(c.full)}</a>`:'';}).join(' · ')} <button class="link-button" data-dismiss-layout="${esc(id)}">Dismiss</button></div>`).join(''):'';
+  }
   function forecastSummary(c) {
     const days = forecasts.get(c.id), err = errors.get(c.id);
     if (!days) return `<div class="card-score"><p>${err ? esc(err) + ' <button class="link-button" data-retry="' + c.id + '">Retry forecast</button>' : 'Checking the forecast…'}</p></div>`;
-    const first = days[0], score = first && FT.score(first);
-    return `<div class="card-score">${score ? `<strong class="score ${band(score.value)}">${score.value.toFixed(1)}<small>/10</small></strong><p><b>Today</b><br>${esc(verdict(c,first,score))}</p>` : '<p>Today’s measurements are incomplete. Check later days.</p>'}</div><div class="strip" aria-label="Seven-day outlook">${days.map(w => { const s = FT.score(w); return `<a class="${s ? band(s.value) : 'empty'}" href="${FTGCore.courseURL(c)}" aria-label="${esc(c.full)}, ${fmt(w.date,{weekday:'long',day:'numeric',month:'long'})}${s ? ', '+s.value.toFixed(1)+' out of ten' : ', measurements missing'}"><span>${fmt(w.date,{weekday:'short'})}</span>${s ? s.value.toFixed(1) : '–'}</a>`; }).join('')}</div>`;
+    const first = days[0], score = first && FT.score(first,c.fieldFactor);
+    return `<div class="card-score">${score ? `<strong class="score ${band(score.value)}">${score.value.toFixed(1)}<small>/10</small></strong><p><b>Today</b><br>${esc(verdict(c,first,score))}</p>` : '<p>Today’s measurements are incomplete. Check later days.</p>'}</div><div class="strip" aria-label="Seven-day outlook">${days.map(w => { const s = FT.score(w,c.fieldFactor); return `<a class="${s ? band(s.value) : 'empty'}" href="${FTGCore.courseURL(c)}" aria-label="${esc(c.full)}, ${fmt(w.date,{weekday:'long',day:'numeric',month:'long'})}${s ? ', '+s.value.toFixed(1)+' out of ten' : ', measurements missing'}"><span>${fmt(w.date,{weekday:'short'})}</span>${s ? s.value.toFixed(1) : '–'}</a>`; }).join('')}</div>`;
   }
   function displayedCourses(club) {
     if (view === 'favourites') return club.courses.filter(c => saved(c.id));
@@ -39,6 +46,7 @@ const FTGApp = (() => {
     return list;
   }
   function renderHome({ loadForecasts = true } = {}) {
+    renderSelections();
     if (view === 'favourites' && !prefs.state.favourites.length) { view = 'nearby'; visible = pageSize; }
     const list = homeResults(), showing = list.slice(0,visible);
     $('results-title').textContent = view === 'favourites' ? 'Saved clubs' : query ? `Clubs matching “${query}”` : area ? 'Find your next round' : origin ? `Clubs near ${origin.label}` : 'Clubs around Stratford';
@@ -49,7 +57,7 @@ const FTGApp = (() => {
     $('view-favourites').disabled = !prefs.state.favourites.length;
     $('clubs').innerHTML = showing.length ? showing.map(club => {
       const choices = displayedCourses(club);
-      return `<article class="club-card"><div class="club-meta">${esc(club.area)}${club.distance !== null ? ' · '+club.distance.toFixed(1)+' miles' : ''}</div><h3><a href="${FTGCore.clubURL(club)}">${esc(club.name)}</a></h3>${choices.map(c => `<div class="card-head"><span class="club-meta">${club.courses.length > 1 ? esc(c.name) : 'Seven-day outlook'}</span>${saveButton(c)}</div><div data-summary="${c.id}">${forecastSummary(c)}</div>`).join('')}<div class="card-bottom"><a href="${FTGCore.courseURL(choices[0])}">Full forecast${club.courses.length > 1 ? ' · '+club.courses.length+' courses' : ''}</a><span>Weather only</span></div></article>`;
+      return `<article class="club-card"><div class="club-meta">${esc(club.area)}${club.distance !== null ? ' · '+club.distance.toFixed(1)+' miles' : ''}</div><h3><a href="${FTGCore.clubURL(club)}">${esc(club.name)}</a></h3>${choices.map(c => `<div class="card-head"><span class="club-meta">${club.courses.length > 1 ? esc(c.name) : 'Seven-day outlook'} · Field Factor ${cField(c)}/10</span>${saveButton(c)}</div><div data-summary="${c.id}">${forecastSummary(c)}</div>`).join('')}<div class="card-bottom"><a href="${FTGCore.courseURL(choices[0])}">Full forecast${club.courses.length > 1 ? ' · '+club.courses.length+' courses' : ''}</a><span>Weather + Field Factor</span></div></article>`;
     }).join('') : `<div class="notice">${view === 'favourites' && !prefs.state.favourites.length ? 'Your shortlist starts here. Find a club and choose ☆ Save. It will be waiting here next time on this browser.' : 'No matching clubs in the directory. Try another name or clear the filters. '}</div>`;
     $('load-more').hidden = visible >= list.length;
     $('load-more').textContent = `Show ${Math.min(pageSize,list.length-visible)} more clubs`;
@@ -83,7 +91,7 @@ const FTGApp = (() => {
     const days = FT.multiNormalise(data);
     if (days[0]?.date !== FT.ukDate(new Date())) throw Error('The provider returned an old forecast. Please retry.');
     if(days.length!==7 || days.some((w,i)=>w.date!==new Date(Date.parse(days[0].date+'T12:00:00Z')+i*86400000).toISOString().slice(0,10)))throw Error('The provider returned an incomplete seven-day forecast. Please retry.');
-    if (!days.some(w => FT.score(w))) throw Error('Incomplete weather data. Please retry.');
+    if (!days.some(w => FT.score(w,c.fieldFactor))) throw Error('Incomplete weather data. Please retry.');
     return days;
   }
   function pump() {
@@ -109,27 +117,28 @@ const FTGApp = (() => {
   }
   function currentCourse() { return courses.find(c => c.id === (courseId || clubs.find(club => club.id === clubId)?.courses[0]?.id)); }
   function renderForecast(c) {
+    renderSelections();
     const days = forecasts.get(c.id) || [], busy = pending.has(c.id), err = errors.get(c.id);
-    const rated = days.map((w,i) => ({w,i,s:FT.score(w)})).filter(x => x.s);
+    const rated = days.map((w,i) => ({w,i,s:FT.score(w,c.fieldFactor)})).filter(x => x.s);
     const best = rated.reduce((a,b) => !a || b.s.value < a.s.value ? b : a,null);
     $('refresh').disabled = busy;
     $('status').textContent = busy ? 'Asking the clouds what the fuck they’re doing…' : err || (days.length ? `Updated ${new Date(days.find(w=>w.fetched)?.fetched || Date.now()).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit',timeZone:'Europe/London'})} UK · ${days[0].sources?.length || 0} forecast model${days[0].sources?.length === 1 ? '' : 's'} today` : 'Ready to check the forecast.');
     $('status').className = err ? 'status error' : 'status';
     $('week').setAttribute('aria-busy',String(busy));
     $('week').innerHTML = !days.length ? `<div class="notice">${busy ? 'Collecting the seven-day outlook…' : esc(err || 'Forecast unavailable. Choose Refresh to retry.')} ${err ? 'No made-up weather. No made-up score.' : ''}</div>` : days.map((w,i) => {
-      const s=FT.score(w),day=i===0?'Today':fmt(w.date,{weekday:'short'});
+      const s=FT.score(w,c.fieldFactor),day=i===0?'Today':fmt(w.date,{weekday:'short'});
       if (!s) return `<div class="day"><b>${day}</b><span class="day-date">${fmt(w.date,{day:'numeric',month:'short'})}</span><p>Measurements missing.<br>No score.</p></div>`;
-      return `<button class="day ${best?.i===i?'best':''}" data-day="${i}" data-owner="${c.id}" aria-label="${esc(c.full)}, ${fmt(w.date,{weekday:'long',day:'numeric',month:'long'})}, ${s.value.toFixed(1)} out of ten. Show breakdown.">${best?.i===i?'<span class="ribbon">LEAST BAD BET</span>':''}<div class="day-name">${day}</div><span class="day-date">${fmt(w.date,{day:'numeric',month:'short'})}</span><span class="weather-icon" aria-hidden="true">${icon(w)}</span><div class="score ${band(s.value)}">${s.value.toFixed(1)}<small> /10</small></div><div class="verdict">${esc(verdict(c,w,s))}</div><div class="metrics"><div><span>Temp / feels</span><b>${num(w.temp)}° / ${num(w.feels)}°</b></div><div><span>Wind</span><b>${num(w.wind)} mph</b></div><div><span>Rain</span><b>${w.rain.toFixed(1)} mm</b></div><div><span>Rain chance</span><b>${num(w.prob)}%</b></div></div><span class="sources-tag">${w.sources.length} model${w.sources.length===1?'':'s'}${s.disagree?' · disagree':''}</span></button>`;
+      return `<button class="day ${best?.i===i?'best':''}" data-day="${i}" data-owner="${c.id}" aria-label="${esc(c.full)}, ${fmt(w.date,{weekday:'long',day:'numeric',month:'long'})}, ${s.value.toFixed(1)} out of ten. Show breakdown.">${best?.i===i?'<span class="ribbon">LEAST BAD BET</span>':''}<div class="day-name">${day}</div><span class="day-date">${fmt(w.date,{day:'numeric',month:'short'})}</span><span class="weather-icon" aria-hidden="true">${icon(w)}</span><div class="score ${band(s.value)}">${s.value.toFixed(1)}<small> /10</small></div><div class="verdict">${esc(verdict(c,w,s))}</div><p class="score-ingredients">Weather ${FT.round(s.weatherPoints).toFixed(1)} · Field ${cField(c)}</p><div class="metrics"><div><span>Temp / feels</span><b>${num(w.temp)}° / ${num(w.feels)}°</b></div><div><span>Wind</span><b>${num(w.wind)} mph</b></div><div><span>Rain</span><b>${w.rain.toFixed(1)} mm</b></div><div><span>Rain chance</span><b>${num(w.prob)}%</b></div></div><span class="sources-tag">${w.sources.length} model${w.sources.length===1?'':'s'}${s.disagree?' · disagree':''}</span></button>`;
     }).join('');
     $('recommend').hidden = !best;
     if (best) $('recommend').innerHTML = `<b>${fmt(best.w.date,{weekday:'long'})} is the least bad bet.</b> ${esc(FT.reason(best.w,best.s))}${best.s.value>=6?' “Best” is doing a lot of work here.':''}`;
     $('course-save').innerHTML = saveButton(c);
   }
   function detail(id,index) {
-    const c = courses.find(c => c.id === id), w = forecasts.get(id)?.[index], s = w && FT.score(w);
+    const c = courses.find(c => c.id === id), w = forecasts.get(id)?.[index], s = w && FT.score(w,c.fieldFactor);
     if (!s) return;
     const rows = [['Wind',s.wind,'35%'],['Rain',s.rain,'35%'],['Temperature',s.temp,'15%'],['Feels-like',s.feels,'15%']];
-    $('detail-content').innerHTML = `<div class="dialog-top"><button class="close" aria-label="Close breakdown">×</button><div class="eyebrow">${fmt(w.date,{weekday:'long',day:'numeric',month:'long'})}</div><h2 id="detail-title">${esc(c.full)}</h2><div class="score">${s.value.toFixed(1)}<small> /10</small></div><p>${esc(verdict(c,w,s))}</p></div><div class="dialog-body"><p><b>${esc(FT.reason(w,s))}</b></p>${s.severe?'<p class="danger">At least two forecasts predict severe conditions. Minimum 9.5/10 applies. Check official warnings and the club before travelling.</p>':''}<p><b>Weather quality ${s.weather.toFixed(1)}/100</b><br>Higher weather quality means a lower reluctance score.</p><div class="breakdown">${rows.map(([name,value,weight])=>`<div class="break-row"><span>${name}<br><small>${weight}</small></span><div class="bar"><i style="width:${value}%"></i></div><b>${value.toFixed(1)}</b></div>`).join('')}</div><div class="formula"><b>How that becomes ${s.value.toFixed(1)}/10</b><br>(100 − unrounded weather quality) ÷ 10 = ${s.weatherPoints.toFixed(2)}${s.severe?' → severe-weather minimum 9.5':''} → ${s.value.toFixed(1)}/10<br>100% weather. Calculated before rounding.</div><div class="provider"><b>Blended daytime forecast</b><br>${w.temp.toFixed(1)}°C · feels ${w.feels.toFixed(1)}°C · wind ${num(w.wind)} mph · gusts ${num(w.gust)} mph<br>${w.rain.toFixed(1)} mm rain · peak hourly rain chance ${num(w.prob)}%<small>Peak hourly probability is not the probability of rain over the whole day. Measurements cover 09:00–16:00 UK time; equal-weight model averages are scored. Fetched ${esc(new Date(w.fetched).toLocaleString('en-GB',{timeZone:'Europe/London'}))} UK time.</small></div>${w.sources.map(m=>`<div class="provider"><b>${esc(m.model)}</b><br>${m.temp.toFixed(1)}°C · feels ${m.feels.toFixed(1)}°C · wind ${num(m.wind)} mph · gusts ${num(m.gust)} mph<br>${m.rain.toFixed(1)} mm · peak hourly rain chance ${num(m.prob)}%<small>${FT.severeConditions(m)?'Severe conditions forecast.':'No severe threshold reached.'}</small></div>`).join('')}${w.modelDisagree?'<p class="danger">Forecasters disagree. A spread of at least 5°C, 10 mph wind or 4 mm rain triggers this flag. Check the individual models before deciding.</p>':''}${w.missingModels?.length?`<p>Incomplete or unavailable: ${w.missingModels.map(esc).join(', ')}. Excluded from the blend.</p>`:''}${s.severeSources.length?`<p class="danger">Severe forecast from: ${s.severeSources.map(esc).join(', ')}. ${s.severe?'The 9.5 minimum applies.':'One forecast alone does not force the minimum.'}</p>`:''}<p>Days 4–7 are a planning steer. This score does not measure forecast confidence or course-open status.</p></div>`;
+    $('detail-content').innerHTML = `<div class="dialog-top"><button class="close" aria-label="Close breakdown">×</button><div class="eyebrow">${fmt(w.date,{weekday:'long',day:'numeric',month:'long'})}</div><h2 id="detail-title">${esc(c.full)}</h2><div class="score">${s.value.toFixed(1)}<small> /10</small></div><p>${esc(verdict(c,w,s))}</p></div><div class="dialog-body"><p><b>${esc(FT.reason(w,s))}</b></p>${s.severe?'<p class="danger">At least two forecasts predict severe conditions. Minimum 9.5/10 applies. Check official warnings and the club before travelling.</p>':''}<p><b>Weather quality ${s.weather.toFixed(1)}/100</b><br>Higher weather quality means a lower reluctance score.</p><div class="breakdown">${rows.map(([name,value,weight])=>`<div class="break-row"><span>${name}<br><small>${weight}</small></span><div class="bar"><i style="width:${value}%"></i></div><b>${value.toFixed(1)}</b></div>`).join('')}</div><div class="formula"><b>How that becomes ${s.value.toFixed(1)}/10</b><br>Weather W = (100 − unrounded weather quality) ÷ 10 = ${s.weatherPoints.toFixed(2)}<br>Field Factor F = ${s.fieldFactor.toFixed(3)} /10 (higher = more of a field)<br>Weather taper T = min(1, (10 − W) ÷ 5) = ${s.taper.toFixed(3)}<br>Course adjustment = 0.75 × (F − 5) × T = ${s.courseAdjustment<0?'−':'+'}${Math.abs(s.courseAdjustment).toFixed(2)}<br>W + adjustment, limited to 0–10 = ${s.combined.toFixed(2)}${s.severe?' → severe-weather minimum 9.5 applies':''}<br><b>Fuck That! = ${s.value.toFixed(1)}/10</b>. All calculations use full precision before rounding the final score.</div><div class="provider"><b>Blended daytime forecast</b><br>${w.temp.toFixed(1)}°C · feels ${w.feels.toFixed(1)}°C · wind ${num(w.wind)} mph · gusts ${num(w.gust)} mph<br>${w.rain.toFixed(1)} mm rain · peak hourly rain chance ${num(w.prob)}%<small>Peak hourly probability is not the probability of rain over the whole day. Measurements cover 09:00–16:00 UK time; equal-weight model averages are scored. Fetched ${esc(new Date(w.fetched).toLocaleString('en-GB',{timeZone:'Europe/London'}))} UK time.</small></div>${w.sources.map(m=>`<div class="provider"><b>${esc(m.model)}</b><br>${m.temp.toFixed(1)}°C · feels ${m.feels.toFixed(1)}°C · wind ${num(m.wind)} mph · gusts ${num(m.gust)} mph<br>${m.rain.toFixed(1)} mm · peak hourly rain chance ${num(m.prob)}%<small>${FT.severeConditions(m)?'Severe conditions forecast.':'No severe threshold reached.'}</small></div>`).join('')}${w.modelDisagree?'<p class="danger">Forecasters disagree. A spread of at least 5°C, 10 mph wind or 4 mm rain triggers this flag. Check the individual models before deciding.</p>':''}${w.missingModels?.length?`<p>Incomplete or unavailable: ${w.missingModels.map(esc).join(', ')}. Excluded from the blend.</p>`:''}${s.severeSources.length?`<p class="danger">Severe forecast from: ${s.severeSources.map(esc).join(', ')}. ${s.severe?'The 9.5 minimum applies.':'One forecast alone does not force the minimum.'}</p>`:''}<p>Days 4–7 are a planning steer. This score does not measure forecast confidence or course-open status.</p></div>`;
     $('detail').showModal();
   }
   async function refresh() {
@@ -275,6 +284,7 @@ const FTGApp = (() => {
   function bind() {
     document.addEventListener('click',event=>{
       if(!isClub && event.target.closest('#search-all')){submitSearch();return;}
+      const dismiss=event.target.closest('[data-dismiss-layout]');if(dismiss){const ok=prefs.dismissSelection(dismiss.dataset.dismissLayout);renderSelections();announce(ok?'Old layout choice dismissed.':'Dismissed for this visit; browser storage is unavailable.',!ok);return;}
       const save=event.target.closest('[data-save]');
       if(save){if(!isClub)cancelLocation();const id=save.dataset.save;const ok=prefs.toggle(id);if(isClub)renderForecast(currentCourse());else renderHome();announce(ok?(saved(id)?'Club saved on this browser.':'Club removed from favourites.'):'Browser storage is unavailable. Your choices work for this visit but won’t be remembered.',!ok);return;}
       const day=event.target.closest('[data-day]');if(day){detail(day.dataset.owner,Number(day.dataset.day));return;}
@@ -310,11 +320,13 @@ const FTGApp = (() => {
   }
   async function init() {
     try {
-      const catalogue=await getJSON('/2026-11-28-clubs.json');
+      const catalogue=await getJSON('/2026-11-29-field-factor-courses.json');
+      if(!Array.isArray(catalogue.clubs)||catalogue.clubs.some(b=>!Array.isArray(b.courses)||b.courses.some(c=>!Number.isFinite(c.fieldFactor)||c.fieldFactor<0||c.fieldFactor>10)))throw Error('Invalid course assessment data');
+      retiredCourses=catalogue.retiredCourses||{};
       clubs=catalogue.clubs.map(club=>({...club,courses:club.courses.map(c=>({...c,clubId:club.id,singleCourse:club.courses.length===1,full:club.courses.length===1?club.name:club.name+' · '+c.name,lat:c.lat??club.lat,lon:c.lon??club.lon}))}));
       courses=clubs.flatMap(c=>c.courses);
       let storage;try{storage=localStorage;}catch{storage={getItem(){throw Error('Blocked');},setItem(){throw Error('Blocked');}};}
-      prefs=FTGCore.preferences(storage,courses.map(c=>c.id));origin=prefs.state.area || (isClub?null:defaultOrigin());
+      prefs=FTGCore.preferences(storage,courses.map(c=>c.id),retiredCourses);origin=prefs.state.area || (isClub?null:defaultOrigin());
       bind();
       if(!prefs.persistent)announce('Browser storage is unavailable. Choices work for this visit but may not be remembered.',true);
       if(isClub){const c=currentCourse();if(!c)throw Error('This course is not in the current directory.');requestForecast(c);renderForecast(c);}

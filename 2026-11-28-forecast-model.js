@@ -3,7 +3,15 @@ const FT = (() => {
   const clamp=(n,a=0,b=100)=>Math.max(a,Math.min(b,n));
   const round=n=>Math.round(n*10)/10;
   const severeConditions=w=>w.wind>=30||w.gust>=45||w.feels<=-5||w.feels>=38||(w.codes||[]).some(c=>[56,57,66,67,71,73,75,77,85,86,95,96,99].includes(c));
-  function score(w){
+  function combine(weatherPoints, fieldFactor=6, severe=false){
+    if(!Number.isFinite(weatherPoints)||weatherPoints<0||weatherPoints>10||!Number.isFinite(fieldFactor)||fieldFactor<0||fieldFactor>10)return null;
+    const taper=Math.min(1,(10-weatherPoints)/5);
+    const courseAdjustment=.75*(fieldFactor-5)*taper;
+    const combined=clamp(weatherPoints+courseAdjustment,0,10);
+    const final=severe?Math.max(combined,9.5):combined;
+    return {value:round(final),fieldFactor,taper,courseAdjustment,combined,final};
+  }
+  function score(w,fieldFactor=6){
     const required=['wind','gust','rain','prob','temp','feels'];
     if(!required.every(k=>Number.isFinite(w[k]))) return null;
     const comfort=t=>100-clamp(Math.max(18-t,t-24,0)*5);
@@ -18,15 +26,17 @@ const FT = (() => {
     const severeSources=(w.sources||[w]).filter(severeConditions).map(s=>s.model||'Open-Meteo automatic fallback');
     if(/thunder|snow|sleet|ice|hail/i.test(w.bbc?.condition||''))severeSources.push('BBC Weather');
     const severe=severeSources.length>=2;
-    const raw=weatherPoints;
-    const value=round(clamp(severe?Math.max(raw,9.5):raw,0,10));
-    return {value,weather:round(weather),wind:round(wind),rain:round(rain),temp:round(blended),feels:round(feels),weatherPoints,severe,severeSources,bbcTemp,disagree:!!w.modelDisagree||(bbcTemp!==null&&Math.abs(w.temp-w.bbc.temp)>=5)};
+    const combined=combine(weatherPoints,fieldFactor,severe);
+    if(!combined)return null;
+    return {...combined,weather:round(weather),wind:round(wind),rain:round(rain),temp:round(blended),feels:round(feels),weatherPoints,severe,severeSources,bbcTemp,disagree:!!w.modelDisagree||(bbcTemp!==null&&Math.abs(w.temp-w.bbc.temp)>=5)};
   }
   const band=value=>value<5?'good':value<8?'mid':'bad';
   function reason(w,s){
     if(s.severe)return 'The weather’s properly fucked. Even your all-weather mate can sit this bastard out.';
     if(s.disagree)return 'The forecasters can’t agree worth a fuck. Check the individual forecasts before deciding.';
-    if(s.value<5)return 'The weather gets a yes. Find your golf shoes and stop negotiating with the sofa.';
+    if(s.courseAdjustment>0&&s.weatherPoints<8&&s.value>=8)return 'The weather is already a hard sell, and this course’s Field Factor tips the verdict to Fuck That!.';
+    if(s.courseAdjustment<0&&s.weatherPoints>=5&&s.value<5)return 'This course makes the weather easier to forgive. Check the conditions, then decide whether it’s worth the effort.';
+    if(s.value<5)return 'This round gets a yes. Find your golf shoes and stop negotiating with the sofa.';
     if(s.value<8)return 'Could be a round. Could be the pub. Check the wind, rain and temperature before committing.';
     const worst=[['wind',s.wind],['rain',s.rain],['feels',s.feels],['temperature',s.temp]].sort((a,b)=>a[1]-b[1])[0];
     if(worst[0]==='wind')return 'The wind is doing its best to cancel the round. We’d give this one a miss.';
@@ -93,5 +103,5 @@ const FT = (() => {
       return w;
     });
   }
-  return {models,severeConditions,score,reason,band,round,ukDate,bbcRecords,normalise,multiNormalise};
+  return {models,severeConditions,combine,score,reason,band,round,ukDate,bbcRecords,normalise,multiNormalise};
 })();

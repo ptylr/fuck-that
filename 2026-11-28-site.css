@@ -19,3 +19,7 @@
 .directory-area-label{max-width:440px;margin:12px 0 18px}.directory-county h3{font:700 1.2rem var(--display);margin:16px 10px}.directory-country>summary{font:600 1.15rem var(--display);cursor:pointer}
 .legal-copy{max-width:920px;padding-bottom:20px}.legal-copy h1{font-size:clamp(3rem,6vw,5rem)}.legal-copy h2{font:700 1.5rem var(--display);margin:30px 0 12px}.legal-copy code{overflow-wrap:anywhere;font-size:.9em}
 .score-guide{display:flex;flex-wrap:wrap;gap:8px;font-size:.875rem;margin:16px 0}.score-guide span{display:inline-block;padding:5px 10px;border-radius:5px}
+
+/* Field Factor remains separate from forecast conditions and the final verdict. */
+.field-factor{margin:1rem 0;padding:1rem 1.2rem;border:1px solid var(--line,#ced8cf);border-radius:14px;background:var(--panel,#f3f5f1)}
+.field-factor strong{font-size:1.25rem}.field-factor p{margin:.5rem 0}.score-ingredients{font-size:.875rem;line-height:1.4;margin:.4rem 0 .8rem}.layout-choice{margin:.6rem 0}.layout-updates{margin:1rem 0}.formula{overflow-wrap:anywhere}.field-factor small{display:block;font-size:.875rem;line-height:1.5}
