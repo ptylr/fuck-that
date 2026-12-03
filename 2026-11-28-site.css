@@ -23,3 +23,6 @@
 /* Field Factor remains separate from forecast conditions and the final verdict. */
 .field-factor{margin:1rem 0;padding:1rem 1.2rem;border:1px solid var(--line,#ced8cf);border-radius:14px;background:var(--panel,#f3f5f1)}
 .field-factor strong{font-size:1.25rem}.field-factor p{margin:.5rem 0}.score-ingredients{font-size:.875rem;line-height:1.4;margin:.4rem 0 .8rem}.layout-choice{margin:.6rem 0}.layout-updates{margin:1rem 0}.formula{overflow-wrap:anywhere}.field-factor small{display:block;font-size:.875rem;line-height:1.5}
+
+/* Scoring curves stay readable in the method disclosure at narrow widths. */
+.scoring-table{border-collapse:collapse;width:100%;max-width:440px;margin:8px 0 20px;font-size:.9rem}.scoring-table th,.scoring-table td{padding:6px 12px;border-bottom:1px solid var(--line);text-align:left}.scoring-table th:last-child,.scoring-table td:last-child{text-align:right}.penalty-scales>summary{font-size:1rem}

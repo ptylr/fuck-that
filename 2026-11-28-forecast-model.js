@@ -3,52 +3,72 @@ const FT = (() => {
   const clamp=(n,a=0,b=100)=>Math.max(a,Math.min(b,n));
   const round=n=>Math.round(n*10)/10;
   const severeConditions=w=>w.wind>=30||w.gust>=45||w.feels<=-5||w.feels>=38||(w.codes||[]).some(c=>[56,57,66,67,71,73,75,77,85,86,95,96,99].includes(c));
-  function combine(weatherPoints, fieldFactor=6, severe=false){
-    if(!Number.isFinite(weatherPoints)||weatherPoints<0||weatherPoints>10||!Number.isFinite(fieldFactor)||fieldFactor<0||fieldFactor>10)return null;
-    const taper=Math.min(1,(10-weatherPoints)/5);
-    const courseAdjustment=.75*(fieldFactor-5)*taper;
-    const combined=clamp(weatherPoints+courseAdjustment,0,10);
-    const final=severe?Math.max(combined,9.5):combined;
-    return {value:round(final),fieldFactor,taper,courseAdjustment,combined,final};
+  // Piecewise-linear preference curves: amounts are daytime mm; speeds are mph.
+  const scales={
+    rainAmount:[[0,0],[.2,.5],[.5,1.5],[1,3],[2,5],[4,7],[6,8],[10,9],[20,10]],
+    wetHours:[[0,0],[1,1],[2,2.5],[3,4],[4,6],[5,7],[6,8],[7,8.5]],
+    wind:[[0,0],[12,0],[18,.5],[25,2],[30,4],[40,6],[60,10]],
+    gust:[[0,0],[25,0],[35,.5],[45,3],[70,10]],
+    comfort:[[-10,6],[-5,4],[0,2],[5,.5],[10,0],[26,0],[30,.5],[35,2],[40,5],[45,8]]
+  };
+  function interpolate(n,anchors){
+    if(n<=anchors[0][0])return anchors[0][1];
+    for(let i=1;i<anchors.length;i++){
+      const [hi,yhi]=anchors[i],[lo,ylo]=anchors[i-1];
+      if(n<=hi)return ylo+(yhi-ylo)*(n-lo)/(hi-lo);
+    }
+    return anchors[anchors.length-1][1];
+  }
+  const display=n=>n>0?Math.max(.1,round(n)):0;
+  function combine(weatherPoints,fieldFactor=6,severe=false,rainMinimum=0){
+    if(!Number.isFinite(weatherPoints)||weatherPoints<0||weatherPoints>30||!Number.isFinite(fieldFactor)||fieldFactor<0||fieldFactor>10||!Number.isFinite(rainMinimum)||rainMinimum<0||rainMinimum>10)return null;
+    const coursePoints=.5*fieldFactor;
+    const unclamped=weatherPoints+coursePoints;
+    const combined=clamp(unclamped,0,10);
+    const final=Math.max(combined,rainMinimum,severe?9.5:0);
+    return {value:display(final),fieldFactor,coursePoints,weatherPoints,unclamped,combined,final,rainMinimum,severe,rainMinimumApplied:!severe&&rainMinimum>combined};
   }
   const wetHours=amounts=>amounts.filter(mm=>mm>=.2).length;
   function score(w,fieldFactor=6){
-    const required=['wind','gust','rain','prob','temp','feels'];
-    if(!required.every(k=>Number.isFinite(w[k]))) return null;
-    if(w.wetHours!==undefined&&(!Number.isInteger(w.wetHours)||w.wetHours<0||w.wetHours>7))return null;
-    const comfort=t=>100-clamp(Math.max(18-t,t-24,0)*5);
-    const wind=100-clamp(Math.max((w.wind-6)*3,(w.gust-18)*2,0));
-    const rain=100-clamp(w.rain*15*.75+w.prob*.25);
-    const temp=comfort(w.temp),feels=comfort(w.feels);
-    const bbcTemp=w.bbc&&Number.isFinite(w.bbc.temp)?comfort(w.bbc.temp):null;
-    const blended=bbcTemp===null?temp:.75*temp+.25*bbcTemp;
-    const weather=wind*.30+rain*.50+blended*.10+feels*.10;
-    const weatherPoints=(100-weather)/10;
+    const required=['wind','gust','rain','prob','temp','feels','wetHours'];
+    if(!required.every(k=>Number.isFinite(w[k]))||['wind','gust','rain'].some(k=>w[k]<0)||w.prob<0||w.prob>100||!Number.isInteger(w.wetHours)||w.wetHours<0||w.wetHours>7)return null;
+    const rainAmount=interpolate(w.rain,scales.rainAmount);
+    const rainDuration=interpolate(w.wetHours,scales.wetHours);
+    const rainChance=w.prob/100;
+    const rain=clamp(Math.max(rainAmount,rainDuration)+rainChance,0,10);
+    const windSteady=interpolate(w.wind,scales.wind),windGust=interpolate(w.gust,scales.gust);
+    const wind=Math.max(windSteady,windGust);
+    const temp=interpolate(w.temp,scales.comfort),feels=interpolate(w.feels,scales.comfort);
+    const bbcTemp=w.bbc&&Number.isFinite(w.bbc.temp)?interpolate(w.bbc.temp,scales.comfort):null;
+    const blendedTemp=bbcTemp===null?temp:.75*temp+.25*bbcTemp;
+    const temperature=Math.max(blendedTemp,feels);
+    const weatherPoints=rain+wind+temperature;
     // Count forecasts, not severe hours/hazards or the blended union of weather codes.
     const severeSources=(w.sources||[w]).filter(severeConditions).map(s=>s.model||'Open-Meteo automatic fallback');
     if(/thunder|snow|sleet|ice|hail/i.test(w.bbc?.condition||''))severeSources.push('BBC Weather');
     const severe=severeSources.length>=2;
-    const combined=combine(weatherPoints,fieldFactor,severe);
-    if(!combined)return null;
-    // Rain preference minimums follow the course adjustment; severe weather still wins.
     const rainMinimum=w.rain>=10||(w.rain>=6&&w.wetHours>=4)?8:w.wetHours>=4?6.5:0;
-    const rainMinimumApplied=rainMinimum>combined.final;
-    const final=Math.max(combined.final,rainMinimum);
-    return {...combined,final,value:round(final),rainMinimum,rainMinimumApplied,weather:round(weather),wind:round(wind),rain:round(rain),temp:round(blended),feels:round(feels),weatherPoints,severe,severeSources,bbcTemp,disagree:!!w.modelDisagree||(bbcTemp!==null&&Math.abs(w.temp-w.bbc.temp)>=5)};
+    const combined=combine(weatherPoints,fieldFactor,severe,rainMinimum);
+    if(!combined)return null;
+    return {...combined,rain,rainAmount,rainDuration,rainChance,wind,windSteady,windGust,temp:blendedTemp,feels,temperature,severeSources,bbcTemp,disagree:!!w.modelDisagree||(bbcTemp!==null&&Math.abs(w.temp-w.bbc.temp)>=5)};
   }
   const band=value=>value<5?'good':value<8?'mid':'bad';
   function reason(w,s){
     if(s.severe)return 'The weather’s properly fucked. Even your all-weather mate can sit this bastard out.';
     if(s.rainMinimumApplied)return s.rainMinimum>=8?'Properly wet. Too much rain to talk us into a round. The clubs can stay put.':'Rain for much of the day. We’d need some convincing, and a very good set of waterproofs.';
     if(s.disagree)return 'The forecasters can’t agree worth a fuck. Check the individual forecasts before deciding.';
-    if(s.courseAdjustment>0&&s.weatherPoints<8&&s.value>=8)return 'The weather is already a hard sell, and this course’s Field Factor tips the verdict to Fuck That!.';
-    if(s.courseAdjustment<0&&s.weatherPoints>=5&&s.value<5)return 'This course makes the weather easier to forgive. Check the conditions, then decide whether it’s worth the effort.';
-    if(s.value<5)return 'This round gets a yes. Find your golf shoes and stop negotiating with the sofa.';
-    if(s.value<8)return 'Could be a round. Could be the pub. Check the wind, rain and temperature before committing.';
-    const worst=[['wind',s.wind],['rain',s.rain],['feels',s.feels],['temperature',s.temp]].sort((a,b)=>a[1]-b[1])[0];
-    if(worst[0]==='wind')return 'The wind is doing its best to cancel the round. We’d give this one a miss.';
-    if(worst[0]==='rain')return 'Too much rain for our enthusiasm. The golf bag can have the day off.';
-    return (worst[0]==='feels'?w.feels:w.temp)>24?'Hot as fuck. Our enthusiasm has melted. We’d give this round a miss.':'Cold as fuck. We’re voting for somewhere with a roof and a kettle.';
+    if(s.coursePoints>0&&s.weatherPoints<8&&s.value>=8)return 'The weather is already a hard sell, and this course’s Field Factor tips the verdict to Fuck That!.';
+    if(s.value<5)return s.rain>=2?'Some rain is in the deal, but this course still makes a round tempting. Pack the waterproofs.':'This round gets a yes. Grab a hat if you need one and get the clubs in.';
+    const worst=[['rain',s.rain],['course',s.coursePoints],['wind',s.wind],['temperature',s.temperature]].sort((a,b)=>b[1]-a[1])[0][0];
+    if(s.value<8){
+      if(worst==='rain')return 'Rain is wank. Wet grips, wet gloves, and a round we’d need convincing to play.';
+      if(worst==='course')return 'The weather could be playable, but this course’s Field Factor isn’t helping the argument.';
+      return 'Could be a round. Could be the pub. Check the conditions before committing.';
+    }
+    if(worst==='rain')return 'Rain is wank. You can’t grip shit. The clubs can stay put.';
+    if(worst==='course')return 'This course is a hard sell, and the conditions aren’t helping. We’d give this one a miss.';
+    if(worst==='wind')return 'The wind is doing its best to cancel the round. We’d give this one a miss.';
+    return (s.temp>=s.feels?w.temp:w.feels)>26?'Hot as fuck. Our enthusiasm has melted. We’d give this round a miss.':'Cold as fuck. We’re voting for somewhere with a roof and a kettle.';
   }
   const ukDate=d=>new Intl.DateTimeFormat('en-CA',{timeZone:'Europe/London',year:'numeric',month:'2-digit',day:'2-digit'}).format(d);
   function bbcRecords(xml,now=new Date()){
@@ -114,5 +134,5 @@ const FT = (() => {
       return w;
     });
   }
-  return {models,severeConditions,combine,score,reason,band,round,ukDate,bbcRecords,normalise,multiNormalise};
+  return {models,scales,interpolate,severeConditions,combine,score,reason,band,round,ukDate,bbcRecords,normalise,multiNormalise};
 })();
